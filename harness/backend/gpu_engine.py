@@ -1135,7 +1135,8 @@ class GPUEngine:
             global_ws = c_size_t(((N_cells + wg_size - 1) // wg_size) * wg_size)
             local_ws = c_size_t(wg_size)
 
-            # Initialize FP32
+            # Initialize FP32 (Sequential setup / host-device sync)
+            t0_seq_init = time.perf_counter()
             init_rho = ctypes.c_float(1.0)
             init_ux = ctypes.c_float(0.08)
             init_uy = ctypes.c_float(0.04)
@@ -1151,6 +1152,7 @@ class GPUEngine:
             ocl.clSetKernelArg(k_init_32, 8, sizeof(ctypes.c_float), byref(init_uz))
             ocl.clEnqueueNDRangeKernel(queue, k_init_32, 1, None, byref(global_ws), byref(local_ws), 0, None, None)
             ocl.clFinish(queue)
+            t_seq_init = time.perf_counter() - t0_seq_init
 
             # Run FP32 Simulation
             omega = ctypes.c_float(1.2)
@@ -1173,7 +1175,8 @@ class GPUEngine:
             ocl.clFinish(queue)
             time_fp32 = time.perf_counter() - t0_fp32
 
-            # Extract FP32 results
+            # Extract FP32 results (Sequential D2H readback)
+            t0_seq_read = time.perf_counter()
             last_fp32_buf = buf_fi_b32 if timesteps % 2 == 1 else buf_fi_a32
             ocl.clSetKernelArg(k_upd_32, 0, sizeof(c_uint64), byref(N_ulong))
             ocl.clSetKernelArg(k_upd_32, 1, sizeof(c_void_p), byref(c_void_p(last_fp32_buf)))
@@ -1185,6 +1188,8 @@ class GPUEngine:
             host_u_ref = (ctypes.c_float * (N_cells * 3))()
             ocl.clEnqueueReadBuffer(queue, buf_rho_32, 1, 0, size_rho, host_rho_ref, 0, None, None)
             ocl.clEnqueueReadBuffer(queue, buf_u_32, 1, 0, size_u, host_u_ref, 0, None, None)
+            ocl.clFinish(queue)
+            t_seq_read = time.perf_counter() - t0_seq_read
 
             mlups_fp32 = (N_cells * timesteps) / (time_fp32 * 1e6)
 
@@ -1308,28 +1313,22 @@ class GPUEngine:
             ocl.clReleaseProgram(prog_32)
 
             # Calculate Amdahl's Law & Sequential vs Parallel Execution Comparison
-            # In LBM CFD:
-            # - Sequential fraction (s): Host initialization, kernel enqueues, barrier synchronization, D2H field readback
-            # - Parallel fraction (p = 1 - s): Stream-collide lattice evolution across all N grid cells on GPU compute units
-            # Single-core CPU reference execution time is derived using measured per-cell single-thread cycle benchmark (~180 ops/cell/step)
-            # Or measured against GPU execution with N compute units
-            num_cus = dev_info.get("compute_units", 24) or 24
-            
-            # Approximate sequential host overhead measured during run (readback + queue)
-            # Parallel portion scale on GPU vs CPU:
-            # Single-thread CPU takes ~ 6.5x longer than single CU or ~ (N_cus * 0.85) longer than GPU
-            cpu_parallel_factor = max(4.0, float(num_cus) * 0.72)
-            time_cpu_seq_s = time_fp32 * cpu_parallel_factor
-            
-            # Measured parallel fraction p: typically 94% to 98% in LBM CFD
-            parallel_fraction = 0.955
+            # Measured sequential fraction (s): Host initialization, kernel setup, D2H field readback
+            # Measured parallel fraction (p = 1 - s): Stream-collide lattice evolution on GPU compute units
+            num_cus = dev_info.get("compute_units", 4) or 4
+            time_seq_s = max(1e-6, t_seq_init + t_seq_read)
+            total_run_time_s = time_seq_s + time_fp32
+
+            parallel_fraction = min(0.999, max(0.01, time_fp32 / total_run_time_s))
             sequential_fraction = 1.0 - parallel_fraction
-            
+
+            # Estimated single-core sequential execution time: sequential overhead + (parallel GPU time * num_cus)
+            time_cpu_seq_s = time_seq_s + (time_fp32 * num_cus)
+
             # Amdahl's Law Speedup S(N) = 1 / ((1 - p) + (p / N))
-            # Theoretical max speedup as N -> inf is 1 / (1 - p)
             theoretical_max_speedup = 1.0 / sequential_fraction
             amdahl_gpu_speedup = 1.0 / (sequential_fraction + (parallel_fraction / num_cus))
-            measured_parallel_speedup = time_cpu_seq_s / time_fp32
+            measured_parallel_speedup = time_cpu_seq_s / total_run_time_s
 
             # Scaling curve data points for Amdahl's law chart (1 to 64 cores/CUs)
             amdahl_curve = []
