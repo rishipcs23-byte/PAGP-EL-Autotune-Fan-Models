@@ -1,4 +1,4 @@
-# AutoTune-FX: GPU Optimization & Fan Aerodynamics Harness
+# AutoTune-FX: GPU Optimization & Fan Aerodynamics
 
 ## Significance of the Project
 **AutoTune-FX** is a hardware-aware GPU optimization and empirical benchmarking framework for 3D Lattice Boltzmann Method (LBM) Computational Fluid Dynamics (CFD) built on **FluidX3D** and **OpenCL**. It eliminates manual GPU tuning by:
@@ -9,9 +9,12 @@
 
 ---
 
-## Fan Modules Included
-All 3D turbomachinery CAD models are located in `harness/aero_models/`:
+## Fan Modules
 
+### 3D Aerodynamic Flow & Fan Models
+![Fan Aerodynamic Wakefield](../figures/simulation_fan_wakefield.jpg)
+
+All 3D turbomachinery CAD models are located in `harness/aero_models/`:
 1. **Swept Axial Fan (`fan_a_swept_axial.stl`)** — Multi-blade swept axial propeller for high-volume axial airflow and wake vortex analysis.
 2. **Toroidal Fan (`fan_b_toroidal.stl`)** — Closed-tip toroidal blade geometry designed for low-noise aerodynamic efficiency.
 3. **Centrifugal Radial Blower (`fan_c_centrifugal.stl`)** — Backward-curved radial impeller for high static-pressure displacement.
