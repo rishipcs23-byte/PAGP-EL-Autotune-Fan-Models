@@ -44,6 +44,16 @@ def get_active_models() -> Dict[str, Dict[str, Any]]:
         try:
             saved = json.loads(_ACTIVE_MODELS_FILE.read_text(encoding="utf-8"))
             if set(saved.keys()) == {"fan_a", "fan_b", "fan_c"}:
+                updated = False
+                for sk, entry in saved.items():
+                    p = Path(entry.get("stl_path", ""))
+                    if not p.exists():
+                        fallback = AERO_MODELS_DIR / entry.get("filename", "")
+                        if fallback.exists():
+                            entry["stl_path"] = str(fallback)
+                            updated = True
+                if updated:
+                    _ACTIVE_MODELS_FILE.write_text(json.dumps(saved, indent=2), encoding="utf-8")
                 return saved
         except Exception:
             pass

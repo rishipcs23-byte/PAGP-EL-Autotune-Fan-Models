@@ -1,0 +1,109 @@
+================================================================================
+AUTOTUNE-FX: AUTOMATED GPU PERFORMANCE OPTIMIZATION, PRECISION QUANTIFICATION,
+AND EMPIRICAL SCALING FRAMEWORK FOR LATTICE BOLTZMANN FLUID DYNAMICS
+================================================================================
+
+1. PROJECT OVERVIEW & SIGNIFICANCE
+--------------------------------------------------------------------------------
+AutoTune-FX is a full-stack, hardware-aware GPU performance optimization and
+empirical benchmarking framework coupled with an interactive 3D Computational
+Fluid Dynamics (CFD) simulation engine (FluidX3D) using the Lattice Boltzmann
+Method (LBM) over OpenCL.
+
+Why it matters:
+- Traditional Navier-Stokes CFD solvers (FVM/FEM) struggle to scale on GPUs due
+  to iterative linear solvers, global synchronization barriers, and irregular
+  memory access.
+- LBM is inherently parallel (local collision + deterministic streaming on a
+  regular D3Q19 Cartesian lattice), but real-world GPU deployments suffer from:
+  1. Memory-bandwidth saturation (152 bytes/cell in D3Q19 FP32).
+  2. Work-group occupancy mismatches across heterogeneous GPUs (Intel, NVIDIA, AMD).
+  3. Unvalidated numerical precision truncation when switching from FP32 to FP16.
+- AutoTune-FX solves this by automating hardware discovery, kernel profiling,
+  work-group auto-tuning, VRAM modeling, and physical accuracy + Amdahl's Law
+  verification in one unified web dashboard.
+
+2. SYSTEM ARCHITECTURE
+--------------------------------------------------------------------------------
+The project is organized into three main tiers inside `harness/`:
+
+1) C++/OpenCL Computational Core (`FluidX3D` + `gpu_engine.py` OpenCL C kernels):
+   - D3Q19 Lattice Boltzmann solver with Structure-of-Arrays (SoA) memory layout.
+   - Fused Pull-Stream-Collide kernel (`kernel_stream_collide`) for coalesced
+     memory writes and zero data races.
+   - Supports FP32 (Single Precision) and FP16S (Hardware Half Precision via
+     `cl_khr_fp16`).
+
+2) Python / FastAPI Backend (`harness/backend/`):
+   - `gpu_engine.py`: Direct `ctypes` FFI bindings to `OpenCL.dll` for
+     zero-hardcoding hardware discovery (device name, VRAM, compute units, max
+     work-group size) and live GPU kernel execution.
+   - `main.py`: RESTful API endpoints for all 4 metrics, simulation runs,
+     telemetry, and CSV exports.
+   - `aero_lab.py` / `aero_mesh.py`: 3D turbomachinery STL ingestion and
+     aerodynamic simulation runner.
+   - `database.py`: SQLite (`experiments.db`) persistence for experiment runs.
+
+3) React 18 / TypeScript / Vite Frontend (`harness/frontend/`):
+   - Interactive web dashboard on `http://localhost:3000/` with Recharts graphs,
+     3D mesh preview, and bidirectional parameter synchronization.
+   - Views:
+     * `BottleneckView.tsx` (Metric 1: Kernel Hotspot Profiler)
+     * `WorkGroupView.tsx` (Metric 2: Work-Group Occupancy Sweep)
+     * `MemoryAdvisorView.tsx` (Metric 3: Analytical VRAM Advisor)
+     * `AccuracyView.tsx` (Metric 4: Numerical Accuracy, Speedup & Amdahl's Law)
+     * `AeroLabView.tsx`, `ExecutionView.tsx`, `ResultsView.tsx`, `HistoryView.tsx`
+
+3. THE 4 EMPIRICAL OPTIMIZATION METRICS
+--------------------------------------------------------------------------------
+- Metric 1 — Kernel Hotspot Profiler (`/api/autotune/metric1/bottleneck`):
+  Uses OpenCL hardware event timers (`CL_QUEUE_PROFILING_ENABLE`) to measure
+  nanosecond-level GPU execution vs. CPU enqueue latency. Isolates
+  `kernel_stream_collide` as the dominant bottleneck (~94–97% of GPU runtime).
+
+- Metric 2 — Work-Group Occupancy Sweep (`/api/autotune/metric2/workgroup-tuning`):
+  Sweeps legal thread block sizes (WG in {32, 64, 128, 256, 512}) across
+  multiple repetitions, measuring average execution time, standard deviation,
+  and MLUPS (Millions of Lattice Site Updates Per Second) to find the optimal
+  work-group size for the active GPU.
+
+- Metric 3 — Analytical VRAM Memory Advisor (`/api/autotune/metric3/memory-advisor`):
+  Models double-buffered D3Q19 memory requirements for FP32 vs. FP16S/FP16C
+  against `CL_DEVICE_GLOBAL_MEM_SIZE` and `CL_DEVICE_MAX_MEM_ALLOC_SIZE`,
+  verifying ~40.9% VRAM savings without buffer oversubscription.
+
+- Metric 4 — Numerical Accuracy, Speedup & Amdahl's Law (`/api/autotune/metric4/accuracy`):
+  Runs both FP32 (ground-truth reference) and FP16S (hardware half-precision)
+  simulations on the GPU with `clFinish` synchronization, reads back both
+  velocity fields, and dynamically computes:
+  * MAE = (1/N) * sum(|u_FP32 - u_FP16S|)
+  * Mean Relative Error (%) = mean(|u_FP32 - u_FP16S| / (|u_FP32| + 1e-6)) * 100
+  * Speedup = T_FP32 / T_FP16S
+  * MLUPS = (N_cells * timesteps) / (T_seconds * 1e6)
+  * PASS/FAIL evaluation against user-configured Accuracy Tolerance (%).
+  * Dynamic Amdahl's Law scaling: measures sequential host/setup/readback time
+    vs. parallel GPU kernel time to compute parallel fraction `p`, sequential
+    fraction `s = 1 - p`, predicted speedup `S(N) = 1 / (s + p/N)`, theoretical
+    max speedup `S_max = 1 / s`, and the 10-point scaling curve (1 to 128 units).
+
+4. 3D TURBOMACHINERY FAN MODULES (`harness/aero_models/`)
+--------------------------------------------------------------------------------
+- `fan_a_swept_axial.stl`: Swept axial propeller for high-volume axial airflow
+  and wake vortex analysis.
+- `fan_b_toroidal.stl`: Closed-tip toroidal blade geometry for low-noise
+  aerodynamic efficiency.
+- `fan_c_centrifugal.stl`: Backward-curved centrifugal radial impeller for high
+  static-pressure displacement.
+
+5. HOW TO RUN
+--------------------------------------------------------------------------------
+Backend:
+  cd harness/backend
+  python -m uvicorn main:app --host 0.0.0.0 --port 8000
+
+Frontend:
+  cd harness/frontend
+  npm run dev
+
+Open in browser:
+  http://localhost:3000/

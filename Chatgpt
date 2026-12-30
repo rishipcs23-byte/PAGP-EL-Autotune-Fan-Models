@@ -1,0 +1,439 @@
+# AutoTune-FX (FluidX3D GPU Optimization & Aerodynamic Fan Benchmarking System)
+Complete Architecture, Working Principle & Section-by-Section Guide (Prepared for ChatGPT)
+
+---
+
+## 0. High-Level Overview & Working Principle
+
+**Project Name:** AutoTune-FX — Automated GPU Performance Optimization & Analysis System  
+**Course / Domain:** Parallel & GPU Programming (PAGP) Capstone Project  
+**Core Physics Engine:** **FluidX3D** (Version 3.9) — a GPU-accelerated 3D **Lattice Boltzmann Method (LBM)** Computational Fluid Dynamics (CFD) solver written in C++17 and **OpenCL C**.
+
+### What Problem This Project Solves
+Running 3D CFD simulations on GPUs usually requires manual tuning of kernel launch parameters, memory precision formats, and profiling. AutoTune-FX wraps FluidX3D in a full-stack web dashboard that:
+1. Detects the real GPU hardware via OpenCL queries (device model, VRAM, max single buffer allocation, compute units, clock MHz, max work-group size, OpenCL/driver version).
+2. Runs real 3D rotating-fan fluid simulations using watertight STL/OBJ meshes or parametric implicit Signed Distance Field (SDF) rotors.
+3. Automatically profiles OpenCL kernels at nanosecond resolution (Bottleneck Detection).
+4. Empirically sweeps valid work-group sizes (`WG`) to maximize GPU occupancy (Work-Group Tuning).
+5. Models VRAM and max buffer limits for `FP32` vs `FP16S` vs `FP16C` precision formats (Memory & Precision Advisor).
+6. Verifies numerical accuracy (`MAE`, `Relative Error %`) and parallel speedup (`MLUPS` and **Amdahl's Law**).
+7. Runs a controlled 3-fan aerodynamic comparison (**Swept-Tip Axial** vs **Closed-Loop Toroidal** vs **Backward-Curved Centrifugal**) with uniform geometry normalization, matched-scale flow contours, extracted aerodynamic metrics, and weighted multi-objective ranking.
+
+### System Architecture & Data Flow
+```
+React + TypeScript + Vite Frontend (port 3000 / 3001)
+   │  (HTTP/JSON via /api proxy)
+   ▼
+FastAPI + Uvicorn Python Backend (port 8000)
+   ├── main.py                (REST API endpoints for Overview, Simulation, Metrics 1–4, Aero Lab)
+   ├── gpu_engine.py          (OpenCL hardware query, bottleneck profiling, WG sweep, accuracy tests)
+   ├── config_manager.py      (Generates FluidX3D .cfg files & validates parameters)
+   ├── simulation_runner.py   (Launches FluidX3D.exe subprocess, streams logs, collects frames/GIF/metrics)
+   ├── aero_lab.py            (Controlled 3-fan benchmark orchestrator, ranking & insights engine)
+   ├── aero_mesh.py           (STL/OBJ loading, watertight validation, isotropic scaling, 3D preview extraction)
+   ├── database.py            (SQLite persistence: harness/backend/experiments.db)
+   └── results_collector.py   (Collects outputs, frames, CSV/JSON exports)
+   │
+   ▼  (Subprocess: bin/FluidX3D.exe <device_id> --config <file.cfg>)
+FluidX3D C++ / OpenCL LBM Engine (bin/FluidX3D.exe)
+   ├── D3Q19 SRT (Single-Relaxation-Time) LBM collision & streaming kernels
+   ├── Compile-time precision in src/defines.hpp (FP16S enabled: 55 Bytes/cell vs FP32: 93 Bytes/cell)
+   ├── MOVING_BOUNDARIES (rotating solid blades voxelized each dt)
+   ├── EQUILIBRIUM_BOUNDARIES (inflow/outflow velocity & pressure)
+   ├── SUBGRID (Smagorinsky-Lilly LES turbulence model for high Reynolds numbers)
+   └── Exports PNG frames, experiment_results.json, aero_results.json, and slice_mid_y.json
+```
+
+### Core Working Principle: Lattice Boltzmann Method (D3Q19 SRT)
+Instead of directly solving macroscopic Navier-Stokes PDEs, FluidX3D discretizes 3D space into a uniform Cartesian lattice of `Nx × Ny × Nz` cells. Each cell stores **19 discrete distribution functions (DDFs)** representing fluid particles moving along 19 lattice velocity directions (`D3Q19`). Every timestep performs two massively parallel GPU steps:
+1. **Collide (Local):** Distribution functions relax toward local equilibrium with relaxation time:
+   `tau = 3 * nu + 0.5`
+   where `nu` is the lattice kinematic viscosity.
+2. **Stream (Non-local):** Each distribution moves to its neighboring lattice node along its direction vector.
+
+**Key Stability Constraint:**  
+For Single-Relaxation-Time (SRT) LBM to stay numerically stable, `tau > 0.50005` (if `tau <= 0.50005`, the simulation diverges).  
+Also, for nearly incompressible flow, Mach number `Ma = u / c_s` (where lattice speed of sound `c_s = 1 / sqrt(3)`) should stay below `0.35`.
+
+**Core Performance Metric (MLUPS):**
+```
+MLUPS = (Total Lattice Cells × Timesteps) / (Compute Time in seconds × 1,000,000)
+```
+MLUPS = Mega (Millions of) Lattice Site Updates Per Second — the standard benchmark metric for LBM CFD solvers.
+
+**Compile-Time Configuration (`src/defines.hpp`):**
+- `D3Q19` velocity set
+- `SRT` collision operator
+- `FP16S` (hardware-assisted IEEE-754 range-shifted FP16 DDF storage; math is still done in FP32)
+- `EQUILIBRIUM_BOUNDARIES`, `MOVING_BOUNDARIES`, `SUBGRID`
+- `GRAPHICS` (frame export) and `INTERACTIVE_GRAPHICS` (Win32 preview window — note: closing the popup window calls `exit(0)` immediately!)
+
+---
+
+## Navigation Tabs in the Frontend Header
+The top header bar displays:
+- **Logo & Title:** `AFX` — AutoTune-FX (`Parallel & GPU Programming`)
+- **Active GPU Spec Pill (live OpenCL query):** Device name, VRAM (GB), Compute Units @ Clock MHz, Max WG size, OpenCL version.
+- **7 Navigation Tabs:**
+  1. `1. Overview`
+  2. `🌊 Fluid Simulation`
+  3. `Metric 1: Bottleneck` (shows green dot when completed)
+  4. `Metric 2: Work-Group` (shows green dot when completed)
+  5. `Metric 3: Memory Advisor` (shows green dot when completed)
+  6. `Metric 4: Accuracy & Speedup` (shows green dot when completed)
+  7. `Aerodynamic Benchmarking`
+
+---
+
+## SECTION 1: Overview (`OverviewView.tsx`)
+
+### Purpose
+Serves as the **Evaluator Cockpit** — a single summary page combining detected GPU specs, baseline vs optimized metrics, module completion statuses, the synthesized optimization recommendation, and one-click global experiment controls.
+
+### Global Action Buttons (No form inputs)
+| Button | What It Does |
+|--------|--------------|
+| **Run Baseline Simulation** | Runs the standard baseline reference configuration on the GPU and refreshes overview metrics. |
+| **Run Complete Experiment** | Executes the entire AutoTune-FX optimization suite across all 4 metrics sequentially. |
+| **Clear Results** | Opens a confirmation modal; deletes all recorded timings, WG sweeps, profiling metrics, and error evaluations. |
+| **Export CSV** | Downloads all experimental results as CSV. |
+| **JSON** | Opens/exports all experimental results as JSON. |
+
+### Display Panels
+1. **Detected GPU & OpenCL Platform Card** (real hardware query):
+   - Device Model & Vendor
+   - Global Memory (VRAM MB) & Max Single Buffer Allocation (`max_buffer_mb`)
+   - Compute Units (`CUs`), Clock (`MHz`), Max Work-Group Size (`threads`)
+   - OpenCL Version & Driver Version
+2. **4 Key Summary Metric Cards** (never hardcoded; shows `Not measured` until run):
+   - **Baseline Execution Time (ms)** — with grid size & baseline WG
+   - **Optimized Execution Time (ms)** — with best WG from tuning
+   - **Latest Measured MLUPS**
+   - **Latest Measured Speedup** (`Baseline Time / Tuned Time`)
+3. **Automated Optimization Recommendation Card (Section 8):**
+   Synthesized across Profiling, Work-Group Tuning, Memory Bounds, and Accuracy Tolerance. Displays:
+   - Status badge + narrative recommendation text
+   - Recommended Work-Group Size (`threads`)
+   - Recommended Precision (`FP32` / `FP16S` / `FP16C`)
+   - Identified Slowest Kernel
+   - Combined Measured Speedup (`x`)
+4. **4 Module Status & Navigation Cards:**
+   Shows `Completed` or `Run experiment to view results`, key headline value, and a jump button for Metric 1, Metric 2, Metric 3, and Metric 4.
+
+---
+
+## SECTION 2: Fluid Simulation (`ConfigureView`, `ExecutionView`, `ResultsView`, `HistoryView`)
+
+### Sub-Navigation Tabs
+1. **Configure Simulation** (`ConfigureView.tsx`)
+2. **Live Execution** (`ExecutionView.tsx`)
+3. **3D Results & Frames** (`ResultsView.tsx`)
+4. **Simulation History** (`HistoryView.tsx`)
+
+---
+
+### Sub-Tab 2A: Configure Simulation — ALL Inputs & Defaults
+
+| Input / Control | Type | Default | Options / Range | Purpose / Formula |
+|-----------------|------|---------|-----------------|-------------------|
+| **Experiment Run Name** | Text input | `Fan Aerodynamics Benchmark` | Any string (required) | Human-readable name saved in SQLite history. |
+| **1. Simulation Object (Fan Geometry)** | Card selector | `radial_blower` | • `radial_blower`: 11-blade centrifugal radial blower, 820 triangles, `stl/FAN_Solid_Bottom.stl`<br>• `axial_propeller`: 6-blade axial propeller, 408 triangles, `stl/FAN_Axial_6Blade.stl` | Selects which watertight 3D binary STL fan mesh is voxelized inside FluidX3D. |
+| **2. Grid Resolution Preset** | Card selector | `small` | • **Small:** `166 × 166 × 55` (1.52M cells, ~80 MB VRAM)<br>• **Medium:** `218 × 218 × 73` (3.47M cells, ~181 MB VRAM)<br>• **Large:** `290 × 290 × 96` (8.07M cells, ~420 MB VRAM) | Sets domain resolution based on 55 Bytes/cell (`FP16S`). |
+| **Airflow Velocity (u)** | Range slider | `0.10` (lattice units) | `0.01` to `0.30`, step `0.01` | Controls lattice inflow speed. Shows estimated physical velocity `u * (340 / c_s)` m/s and Mach number `Ma = u / c_s`. |
+| **Reynolds Number (Re)** | Dropdown | `100000` | `10,000` (Low turbulence), `50,000` (Moderate wake), `100,000` (Standard fan), `250,000` (High Re turbulent), `500,000` (Vigorous vortex shedding) | Determines lattice kinematic viscosity: `nu = (u * L_c) / Re`, where `L_c = max(10, round(Nx * 0.7))`. |
+| **Target OpenCL Device** | Dropdown | `default_device_id` (`0`) | All OpenCL devices returned by `/api/system-info` | Selects which GPU/CPU device executes FluidX3D. |
+| **4-Way Synchronized Duration Controls** | 4 linked number inputs (`step="any"`) | `0.3 s` / `300 steps` / `0.3 s video` / `18 frames` | Changing **any one** automatically updates the other three:<br>• **1. Physical Seconds** (min `0.01`, `1.0s = 1000 steps`)<br>• **2. LBM Timesteps** (min `10`)<br>• **3. Video Sampling Scale** (min `0.1 s`, @ 60 fps)<br>• **4. Rendered Frames** (min `1` PNG frame) | Prevents step mismatches between physics duration and exported animation length. Includes quick preset buttons: `0.5s`, `1s`, `3.1s`, `5s`, `10s`, `30s`, `60s`. |
+| **Steps per Rotation (`dt`)** | Number input | `10` | `1` to `50` | Number of LBM steps per geometry update / rotation increment. |
+| **Headless Execution** | Checkbox | `true` (checked) | On / Off | Clean terminal logging mode (auto-starts & exits on completion). |
+| **Render PNG Frames & Generate Animated GIF** | Checkbox | `true` (checked) | On / Off | Enables frame export from FluidX3D and GIF assembly in backend. |
+| **Reset Defaults** | Button | — | — | Restores all defaults. |
+| **Start Simulation** | Submit button | — | Disabled if running or validation fails | Launches FluidX3D after preflight checks. |
+
+**Live Telemetry & Preflight Checks shown in Configure View:**
+- **Active Domain Allocation:** `Nx × Ny × Nz = total cells (~VRAM MB)`
+- **Estimated OpenCL GPU Runtime:** `(cells * timesteps) / (1280e6)` seconds (reference estimate for RTX 3050 at ~1280 MLUPs/s)
+- **LBM Relaxation Time (`tau`):** `3 * nu + 0.5` — must be `> 0.50005`
+- **Mach Number (`Ma`):** `u / (1/sqrt(3))` — warns if `>= 0.35`
+- **VRAM Safety Check:** `activeVram <= 4000 MB`
+- **Active JSON Configuration Preview** (with Copy button)
+- **Important Link:** Changing this simulation config automatically syncs default grid/timestep parameters in **Metrics 1, 2, 3, and 4**!
+
+### Sub-Tab 2B: Live Execution (`ExecutionView.tsx`)
+- Polls `/api/experiments/{id}/status` every `1000 ms`.
+- Displays build badge (`building`, `running`, `completed`, `failed`), live streaming stdout/stderr terminal with auto-scroll & copy button, experiment metadata, and buttons to jump to **3D Results & Frames** or **Overview**.
+
+### Sub-Tab 2C: 3D Results & Frames (`ResultsView.tsx`)
+- Experiment selector dropdown (loads all past simulations).
+- Interactive PNG frame player (First / Prev / Play-Pause / Next / Last, adjustable playback speed in ms/frame).
+- Displays generated `animation.gif` (if exported), simulation timings (`init`, `compute`, `export`, `total`), MLUPS metrics, and download links for frames/logs/JSON.
+
+### Sub-Tab 2D: Simulation History (`HistoryView.tsx`)
+- Lists past simulation runs saved in SQLite with status, config, timestamps, and click-to-view-results.
+
+---
+
+## SECTION 3: The 4 GPU Optimization Metrics
+
+All 4 metrics are linked to the active Fluid Simulation config (changing the simulation's grid preset or timesteps auto-updates defaults in the Metric tabs), and each has an **Export CSV** button.
+
+---
+
+### Metric 1: GPU Bottleneck Detection (`BottleneckView.tsx`)
+
+**Purpose:** Uses hardware-level **OpenCL Event Profiling** to time every kernel and memory operation at nanosecond resolution and pinpoint the slowest hotspot.
+
+**How It Works:**
+- OpenCL events measure two separate intervals:
+  1. **GPU Execution Time:** `CL_PROFILING_COMMAND_END - CL_PROFILING_COMMAND_START` (pure hardware GPU compute time).
+  2. **CPU Enqueue / Dispatch Overhead:** `CL_PROFILING_COMMAND_START - CL_PROFILING_COMMAND_QUEUED` (driver & queue latency).
+- **Formula:**
+  ```
+  Kernel Time % = (Individual Kernel Time / Total Measured Kernel Time) × 100
+  ```
+
+**Inputs:**
+| Input | Type | Default | Options / Range | Purpose |
+|-------|------|---------|-----------------|---------|
+| **Lattice Grid Size (N×N×N)** | Dropdown | `48` (or `64` if Medium/Large preset) | • `32` (`32³ = 32,768 cells`, Rapid Profiling)<br>• `48` (`48³ = 110,592 cells`, Standard Benchmark)<br>• `64` (`64³ = 262,144 cells`, Deep Pipeline Analysis) | 3D cubic lattice size for profiling. |
+| **Measured Iterations (Timesteps)** | Number input | `10` (synced from sim, capped at 50 on auto-sync) | `1` to `100` | Number of iterations profiled. |
+| **Run Profiling / Repeat Profiling** | Button | — | — | Executes GPU profiling via backend API. |
+
+**Outputs:**
+- **Primary Identified Bottleneck Banner:** slowest kernel name, `% of total GPU time`, ms vs total ms.
+- **Bar Chart:** GPU Execution Time (ms) vs CPU Enqueue Time (ms) per OpenCL kernel/operation.
+- **Ranked Table:** Rank, Kernel/Operation Name, Type, GPU Time (ms), CPU Enqueue (ms), Invocations, Time Share (%) with progress bar.
+
+---
+
+### Metric 2: Automatic Work-Group Tuning (`WorkGroupView.tsx`)
+
+**Purpose:** Empirically sweeps legal OpenCL work-group sizes (`threads per group`) to maximize GPU compute-unit occupancy and find the fastest configuration — without changing any LBM math.
+
+**How It Works:**
+- Queries device max work-group size and kernel max work-group size.
+- For each candidate work-group size, runs `warmup_runs` (to prime caches/driver), then `measured_runs` repetitions of `steps_per_run` steps each.
+- Compares every candidate against FluidX3D's default baseline (**`WG = 64`**).
+- Checks simulation correctness (no `NaN` or `Inf`).
+- **Formulas:**
+  ```
+  Speedup = Baseline Execution Time / Optimized Execution Time
+  Performance Improvement (%) = ((Baseline Time - Optimized Time) / Baseline Time) × 100
+  ```
+
+**Inputs:**
+| Input | Type | Default | Options / Range | Purpose |
+|-------|------|---------|-----------------|---------|
+| **Grid Dimension** | Dropdown | `48` (or `64` if Medium/Large preset) | `32³`, `48³`, `64³` | Grid size used during the WG sweep. |
+| **Warm-Up Runs** | Number input | `3` | `1` to `10` | Unmeasured warm-up runs for cache priming. |
+| **Measured Repetitions** | Number input | `5` | `2` to `20` | Timed runs averaged per WG candidate. |
+| **Steps Per Repetition** | Number input | `15` | `5` to `50` | LBM steps executed inside each timed repetition. |
+| **Start Tuning Sweep** | Button | — | — | Launches the multi-repetition sweep. |
+
+**Outputs:**
+- **Fastest Valid Configuration Banner:** Optimal WG size (threads), speedup (`x`), `% gain`, Baseline (WG=64) ms → Optimal ms, Correctness badge (`Verified (No NaN/Inf)`), Hardware Max WG & Kernel Max WG.
+- **Bar Chart:** Average Execution Time (ms) by Work-Group Size with dashed reference line at Baseline (`WG=64`).
+- **Experimental Log Table:** WG Size (`FASTEST` / `BASELINE` badges), Avg Time (ms), Min/Max (ms), Std Dev (±ms), MLUPS, Measured Speedup (`x`), Performance Delta (`%`), Classification (`Optimal Occupancy` / `Default Reference` / `Candidate`).
+
+---
+
+### Metric 3: GPU Memory and Precision Advisor (`MemoryAdvisorView.tsx`)
+
+**Purpose:** Models FluidX3D's exact D3Q19 memory layout to compare `FP32` vs `FP16S` vs `FP16C` VRAM usage and warn before exceeding total GPU VRAM or OpenCL's single-buffer allocation limit (`CL_DEVICE_MAX_MEM_ALLOC_SIZE`).
+
+**How It Works (D3Q19 Struct Sizes):**
+- `Total Cells = Nx × Ny × Nz`
+- **FP32:** `19 DDFs × 4B + 16B fields + 1B flag = 93 Bytes/cell`
+- **FP16S / FP16C:** `19 DDFs × 2B + 16B fields + 1B flag = 55 Bytes/cell`
+- **Memory Saving %:**
+  ```
+  Saving % = ((FP32 - Reduced) / FP32) × 100   (~40.9% theoretical VRAM saving)
+  ```
+  This nearly doubles the maximum simulation domain size that fits on the same GPU.
+
+**Inputs:**
+| Input | Type | Default | Options / Range | Purpose |
+|-------|------|---------|-----------------|---------|
+| **Quick Presets** | 4 buttons | — | `64³`, `128³`, `192³`, `256³` | Sets `Nx = Ny = Nz` to preset cube size. |
+| **Nx (Lattice X)** | Number input | `166` (Small), `218` (Med), `286` (Large) | `16` to `1024`, step `16` | Domain size along X. |
+| **Ny (Lattice Y)** | Number input | `166` (Small), `218` (Med), `286` (Large) | `16` to `1024`, step `16` | Domain size along Y. |
+| **Nz (Lattice Z)** | Number input | `55` (Small), `73` (Med), `95` (Large) | `16` to `1024`, step `16` | Domain size along Z. |
+| **Estimate Memory & Advisor** | Button | — | — | Runs exact VRAM and buffer-limit analysis against live OpenCL limits. |
+
+**Outputs:**
+- **4 Summary Cards:** Total Calculated Cells, OpenCL Global VRAM (MB), Max Single Buffer Limit (MB), Reduced Precision Savings (`%`).
+- **Bar Chart:** Estimated GPU VRAM (MB) & Largest Buffer (MB) per precision mode with horizontal limit lines for `Max VRAM` and `Max Buffer`.
+- **Feasibility Matrix Table:** Precision Mode, Bytes/Cell, Estimated VRAM, Largest DDF Buffer, VRAM Utilization (%), VRAM Saving (%), Safety Status (`Safe` / `Moderate` / Exceeds), Advisor Recommendation.
+
+---
+
+### Metric 4: Numerical Accuracy and Performance (`AccuracyView.tsx`)
+
+**Purpose:** Runs both **FP32 (ground-truth reference)** and **reduced precision (FP16S)** simulations to measure numerical deviation (`MAE`, `Relative Error %`), verify whether error stays within user-defined tolerance, compare throughput (`MLUPS`), and apply **Amdahl's Law**.
+
+**Formulas:**
+```
+MAE = (1 / N) × Σ |u_ref - u_test|
+Relative Error % = (|u_ref - u_test| / (|u_ref| + ε)) × 100
+MLUPS = (Cells × Steps) / (Time_s × 1,000,000)
+
+Amdahl's Law:
+S(N) = 1 / [ (1 - p) + (p / N) ]
+Theoretical Max Speedup (as N → ∞) = 1 / (1 - p)
+```
+where `p` is the **parallel fraction** (independent LBM stream-and-collide across lattice sites), `s = 1 - p` is the **sequential fraction** (host memory allocation, OpenCL command queue synchronization barriers, PCIe transfers), and `N` is the number of parallel compute units / cores.
+
+**Inputs:**
+| Input | Type | Default | Options / Range | Purpose |
+|-------|------|---------|-----------------|---------|
+| **Grid Dimension** | Dropdown | `48` (Small), `64` (Med), `96` (Large) | `32³`, `48³`, `64³` | Grid size for both reference and reduced-precision runs. |
+| **Iterations (Timesteps)** | Number input | `30` (synced from sim) | Uncapped, `min=1`, `step="any"` | Number of simulation steps executed for comparison. |
+| **Accuracy Tolerance (%)** | Number input | `0.50` | Uncapped, `min=0.001`, `step="any"` | Threshold for `PASSED` vs `FAILED` verification status. |
+| **Run Accuracy Test / Re-run** | Button | — | — | Runs FP32 vs FP16S comparison and Amdahl's Law calculation. |
+
+**Outputs:**
+- **Tolerance Evaluation Banner:** `PASSED (Safe for Simulation)` or `FAILED (Exceeds Error Limit)`, mean relative error `%`, MAE, speedup (`x`), % execution time reduction.
+- **Side-by-Side Comparison Cards:** Reference Baseline (`FP32`) vs Optimized Candidate (Execution Time `s`, Throughput `MLUPS`).
+- **Bar Chart:** MLUPS Throughput Comparison (higher is better).
+- **Full Comparison Table:** Precision Mode, Execution Time (s), MLUPS, Speedup, MAE, Relative Error (%), Configured Tolerance, Verification Status.
+- **Amdahl's Law Analysis Section:**
+  - Parallel Fraction (`p%`) vs Sequential Fraction (`s%`)
+  - 4 Stat Cards: Single-Core Sequential CPU Time (estimated), Parallel GPU Measured Time, Amdahl's Predicted Speedup `S(N)`, Theoretical Max Speedup Limit (`1 / (1 - p)`)
+  - **Scaling Curve Line Chart:** Amdahl's Law `S(N)` vs Ideal Linear Speedup across `1` to `128` parallel units.
+
+---
+
+## SECTION 4: Aerodynamic Benchmarking Laboratory (`AeroLabView.tsx`)
+
+### Purpose
+Performs a **controlled, apples-to-apples CFD comparison of 3 distinct 3D fan/rotor designs** using identical normalization, boundary conditions, grid resolution, and measurement planes — then extracts aerodynamic metrics, visualizes matched-scale flow fields, and ranks the designs using user-adjustable multi-objective weights.
+
+### Header Saved Run Selector
+Dropdown showing all past aerodynamic benchmark runs (`name`, `status`, timestamp) so you can inspect historical runs or reload their settings.
+
+---
+
+### Sub-Section 4.1: Fan Model Selection & Mesh Validation (Candidates A, B, C)
+Pre-loaded with 3 watertight parametric SDF benchmark models stored in `harness/aero_models/`:
+
+| Slot | Default Name | Geometry Description | STL File | Native D / Blades |
+|------|--------------|----------------------|----------|-------------------|
+| **Fan A** | Swept-Tip Axial Blade | Noctua-style variable-pitch twisted airfoil (root 55° → tip 22°), forward tip sweep `k_s=0.45`, `t_b=0.035` | `fan_a_swept_axial.stl` | 120 mm, 7 blades (84,760 tris) |
+| **Fan B** | Closed-Loop Toroidal Propeller | MIT-style 3 closed-loop helical toroidal loops (`a=0.375, b=0.12, t_c=0.032, k_t=1.2`), zero open blade tips | `fan_b_toroidal.stl` | 94.855 mm, 3 blades (16,548 tris) |
+| **Fan C** | Backward-Curved Centrifugal Impeller | Logarithmic spiral radial blower, 9 backward-curved vanes (`γ=38°, t_v=0.03`) with solid bottom backplate (`t_p=0.04`) | `fan_c_centrifugal.stl` | 110.006 mm, 9 blades (157,388 tris) |
+
+**Inputs & Controls per Fan Card:**
+- **Editable Fan Name** (inline text input)
+- **Interactive 3D Mesh Preview Canvas** (`MeshPreview3D.tsx` — drag to rotate yaw/pitch, Painter's algorithm shaded triangles, shows total triangle count)
+- **Validation Badge:** `WATERTIGHT VALID`, `VALID (OPEN EDGES)`, or `INVALID` (checks boundary edges, non-manifold edges, unit detection, bbox, outer D, hub D, blade count, axial height)
+- **Import STL / OBJ Button:** Uploads custom CAD file (`.stl`, `.obj`, `.step`, `.stp`) into that slot
+- **Reset Button:** Restores the canonical SDF model if overridden by a custom upload
+
+---
+
+### Sub-Section 4.2: Uniform Geometry Normalization Table
+Ensures fair comparison by **isotropically scaling** all 3 fans to a common outer tip diameter while strictly preserving hub-to-tip ratio, blade pitch, and chord proportions.
+
+**Input:**
+| Input | Type | Default | Range | Purpose |
+|-------|------|---------|-------|---------|
+| **Reference Diameter** | Number input | `100.0` mm | `20` to `500` mm, step `5` | Target outer tip diameter to which all 3 fans are scaled. |
+
+**Table Columns per Fan:** Original Diameter (measured), Normalized Diameter, Uniform Scale Factor (`×`), Normalized Axial Depth (mm), Hub-to-Tip Ratio (preserved), Blade/Vane Count.
+
+---
+
+### Sub-Section 4.3: Controlled Experiment Operating & Solver Conditions
+Applies identical domain geometry, boundary conditions, fluid properties, grid resolution, and measurement planes across all 3 candidates.
+
+**Comparison Mode Switcher:**
+- **Mode A: Same RPM** (default) — All 3 fans spin at identical RPM (`v_tip = π * D * RPM / 60`).
+- **Mode B: Same Tip Speed** — All 3 fans spin at identical blade tip speed (`RPM = 60 * v_tip / (π * D)`).
+
+**All Inputs in Section 4.3:**
+| Input | Type | Default | Range / Options | Purpose |
+|-------|------|---------|-----------------|---------|
+| **Experiment Title** | Text input | `Controlled 3-Fan Aerodynamic Comparison` | Max 120 chars | Name saved with benchmark run. |
+| **Rotational Speed (RPM)** *(Mode A)* | Number input | `3000.0` RPM | `200` to `20000` (backend `100–20000`), step `100` | Rotor speed. Live-displays coupled `v_tip (m/s)`. |
+| **Target Tip Speed (m/s)** *(Mode B)* | Number input | `15.708` m/s | `1` to `100` (backend `1–120`), step `0.5` | Blade tip speed. Live-displays coupled `RPM`. |
+| **Inlet Axial Velocity (m/s)** | Number input | `1.5` m/s | `0` to `30` (backend `0–50`), step `0.25` | Prescribed upstream axial inflow velocity. |
+| **Outlet Gauge Pressure (Pa)** | Number input | `0.0` Pa | `-1000` to `1000` (backend `-5000–5000`), step `1` | Downstream pressure boundary condition. |
+| **Fluid Density `ρ` (kg/m³)** | Number input | `1.225` kg/m³ | `0.1` to `2000`, step `0.01` | Air density at sea level by default. |
+| **Kinematic Viscosity `ν` (m²/s)** | Number input | `1.48e-5` m²/s | `1e-7` to `1e-1`, `step="any"` | Air kinematic viscosity at ~15°C by default. |
+| **Grid Resolution Budget (VRAM MB)** | Dropdown | `110` MB | • `80 MB` (~102×102×119 • 1.24M cells)<br>• `110 MB` (~114×114×133 • 1.73M cells)<br>• `180 MB` (~134×134×156 • 2.80M cells)<br>• `300 MB` (~158×158×185 • 4.62M cells) | Sets domain lattice resolution budget for each fan. |
+| **Time Steps / Iterations** | Number input | `800` | `200` to `5000`, step `100` | Total LBM timesteps per fan. First 50% is spin-up; second 50% samples turbulence across up to 16 snapshots. |
+| **OpenCL Device** | Dropdown | `0` | All detected OpenCL devices | Target GPU/CPU device. |
+| **Enclose Tip Shroud (`r = 1.04R`)** | Checkbox | `false` | On / Off | Adds a cylindrical shroud around the rotor tip. |
+| **Precision Indicator** | Read-only badge | `FP16S` | Compile-time (`src/defines.hpp`) | Fixed at compile time in FluidX3D. |
+| **Run Controlled 3-Fan Benchmark** | Button | — | Disabled while running | Normalizes all 3 STLs, writes `.cfg` files, runs `FluidX3D.exe` sequentially for Fan A, B, and C, collects `aero_results.json` and `slice_mid_y.json`. |
+
+---
+
+### Sub-Section 4.4: CFD Solver Execution & Live Logs
+- Shows run ID, status pill (`PENDING` / `RUNNING` / `COMPLETED` / `FAILED`), progress (`X/3 Fans`), current stage text, error banner (if any), and auto-scrolling console log tail polled every `1200 ms`.
+- **Note on `FluidX3D.exe` Window:** Because `#define INTERACTIVE_GRAPHICS` is enabled in `src/defines.hpp`, FluidX3D opens a Win32 graphics window during each fan run. **Do not close that window** while running — closing it calls `exit(0)` immediately before `aero_results.json` is written!
+
+---
+
+### Sub-Section 4.5: Flow Field Contours & Performance Indicators
+
+**5A. Side-by-Side Flow Field Contours & Streamlines (`ContourCanvas.tsx`):**
+- Extracts the mid-plane XZ cross-section (`y = Ny/2`) directly from FluidX3D GPU arrays (`slice_mid_y.json`).
+- **Matched Global Color Scale:** Uses identical `[min, max]` across all 3 fans so visual comparisons are scientifically fair.
+- **Controls:**
+  - Field mode buttons: `Velocity |u| (m/s)`, `Static Pressure (Pa)`, `Vorticity ω_y (1/s)`
+  - Checkbox: `Streamlines` (overlays flow streamlines on/off)
+
+**5B. Extracted Aerodynamic Performance Indicators (Table + Interactive Bar Chart):**
+- **Chart Metric Dropdown** selects which metric is plotted across Fan A, B, C.
+- All extracted metrics and provenance:
+  | Metric | Unit | Provenance |
+  |--------|------|------------|
+  | Volumetric Airflow | `CFM` / `m³/s` | MEASURED |
+  | Total Pressure Rise `ΔP_total` | `Pa` | MEASURED |
+  | Static Pressure Rise `ΔP_static` | `Pa` | MEASURED |
+  | Mean Axial Velocity | `m/s` | MEASURED |
+  | Spatial Velocity Uniformity | `0–1` | CALCULATED |
+  | Time-Resolved Turbulence Intensity | `%` | MEASURED (`TI = u'_rms / U_ref`, computed from downstream plane samples after 50% spin-up) |
+  | Mean Wake Vorticity | `1/s` | CALCULATED |
+  | Aerodynamic Fluid Power `P_air = Q · ΔP` | `W` | CALCULATED |
+  | Shaft Torque / Shaft Power / Fan Efficiency `η` | — | **UNAVAILABLE** (explicit scientific integrity disclosure: FluidX3D's stock `update_force_field()` omits moving-boundary Ladd momentum-exchange `-6 * w_i * (c_i · u_w)`, so it is marked UNAVAILABLE and excluded from ranking rather than approximated!) |
+
+---
+
+### Sub-Section 4.6: Multi-Objective Comparative Ranking (Weighted Leaderboard)
+Ranks Fan A, Fan B, and Fan C using a composite score out of **100.0** based on normalized scores across 4 metrics.
+
+**Inputs (4 Weight Sliders, 0–100%, step 5%):**
+| Weight Slider | Default | Direction |
+|---------------|---------|-----------|
+| **Airflow Weight (%)** | `40%` | Higher is better |
+| **Pressure Rise Weight (%)** | `25%` | Higher is better |
+| **Uniformity Weight (%)** | `20%` | Higher is better |
+| **Low Turbulence Weight (%)** | `15%` | Lower turbulence is better |
+
+- **Recalculate Weights Button:** Calls `/api/aero/runs/{id}/recompute-ranking` to update the leaderboard live without re-running CFD simulations!
+
+---
+
+### Sub-Section 4.7: Experimental Research Insights & Exports
+- Displays auto-generated comparative research insight bullet points summarizing which fan leads in airflow, pressure rise, uniformity, and wake behavior under the chosen comparison mode (`Same RPM` or `Same Tip Speed`).
+- **Export Buttons:**
+  - **Export CSV Performance** (`/api/aero/runs/{id}/export/csv`)
+  - **Export JSON Report** (downloads `<run_id>_report.json` with full config, metrics, ranking, and insights)
+
+---
+
+## Quick Technical Reference (Key Backend Endpoints)
+- `GET /api/system-info` — Real OpenCL hardware specs & device list
+- `GET /api/autotune/overview` — Aggregated overview data & final recommendation
+- `POST /api/experiments/run` & `GET /api/experiments/{id}/status` — Fluid Simulation execution & polling
+- `POST /api/autotune/metric1/bottleneck` — OpenCL kernel profiling
+- `POST /api/autotune/metric2/workgroup` — Work-group occupancy sweep
+- `POST /api/autotune/metric3/memory` — D3Q19 FP32 vs FP16S/C memory advisor
+- `POST /api/autotune/metric4/accuracy` — Accuracy verification & Amdahl's Law
+- `GET /api/aero/models` — Active Fan A/B/C metadata + 3D preview triangles
+- `POST /api/aero/models/{slot_key}/upload` & reset — Custom STL/OBJ import
+- `POST /api/aero/normalize` — Live normalization preview table
+- `POST /api/aero/runs` & `GET /api/aero/runs/{run_id}` — Controlled 3-fan CFD benchmark
+- `GET /api/aero/runs/{run_id}/slice/{slot_key}` — Mid-plane XZ flow field slice JSON
+- `POST /api/aero/runs/{run_id}/recompute-ranking` — Dynamic weight re-ranking

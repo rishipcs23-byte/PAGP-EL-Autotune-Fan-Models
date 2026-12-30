@@ -6,7 +6,7 @@
     "manufacturer_model": "Parametric SDF Benchmark Model (Noctua-Style Twisted Airfoil)",
     "source_url": "Implicit SDF Equation f1(x,y,z) <= 0",
     "blade_geometry": "Variable-pitch twisted airfoil (root 55 deg -> tip 22 deg), forward tip sweep k_s=0.45, t_b=0.035",
-    "stl_path": "C:\\Users\\Sachetan\\Desktop\\FluidX3D\\harness\\aero_models\\fan_a_swept_axial.stl",
+    "stl_path": "C:\\Users\\rishi\\Desktop\\studymaterials\\7th sem\\PAGB\\PAGP EL\\PAGP-EL imp\\harness\\aero_models\\fan_a_swept_axial.stl",
     "filename": "fan_a_swept_axial.stl",
     "source_type": "sdf_parametric",
     "validation": {
@@ -38,7 +38,7 @@
     "manufacturer_model": "Parametric SDF Benchmark Model (MIT-Style Closed-Loop Toroidal Rotor)",
     "source_url": "Implicit SDF Equation f2(x,y,z) <= 0",
     "blade_geometry": "3 closed-loop helical toroidal loops (a=0.375, b=0.12, t_c=0.032, k_t=1.2), zero open blade tips",
-    "stl_path": "C:\\Users\\Sachetan\\Desktop\\FluidX3D\\harness\\aero_models\\fan_b_toroidal.stl",
+    "stl_path": "C:\\Users\\rishi\\Desktop\\studymaterials\\7th sem\\PAGB\\PAGP EL\\PAGP-EL imp\\harness\\aero_models\\fan_b_toroidal.stl",
     "filename": "fan_b_toroidal.stl",
     "source_type": "sdf_parametric",
     "validation": {
@@ -70,7 +70,7 @@
     "manufacturer_model": "Parametric SDF Benchmark Model (Logarithmic Spiral Radial Blower)",
     "source_url": "Implicit SDF Equation f3(x,y,z) <= 0",
     "blade_geometry": "9 backward-curved log-spiral vanes (gamma=38 deg, t_v=0.03) with solid bottom backplate (t_p=0.04)",
-    "stl_path": "C:\\Users\\Sachetan\\Desktop\\FluidX3D\\harness\\aero_models\\fan_c_centrifugal.stl",
+    "stl_path": "C:\\Users\\rishi\\Desktop\\studymaterials\\7th sem\\PAGB\\PAGP EL\\PAGP-EL imp\\harness\\aero_models\\fan_c_centrifugal.stl",
     "filename": "fan_c_centrifugal.stl",
     "source_type": "sdf_parametric",
     "validation": {
