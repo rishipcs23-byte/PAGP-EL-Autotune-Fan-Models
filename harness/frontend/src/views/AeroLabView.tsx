@@ -924,7 +924,10 @@ export const AeroLabView: React.FC<AeroLabViewProps> = ({ devices }) => {
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 font-mono">
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Volumetric Airflow (CFM / m³/s)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Volumetric Airflow (CFM / m³/s)</div>
+                        <div className="text-[10px] font-mono text-slate-500">Q = Σ(u_ax · ΔA), CFM = Q × 2118.88</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-emerald-400">MEASURED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => {
                         const m = completedFans[sk].metrics;
@@ -932,35 +935,50 @@ export const AeroLabView: React.FC<AeroLabViewProps> = ({ devices }) => {
                       })}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Total Pressure Rise ΔP_total (Pa)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Total Pressure Rise ΔP_total (Pa)</div>
+                        <div className="text-[10px] font-mono text-slate-500">ΔP_t = P_t,out − P_t,in, P_t = P_s + ½ρ|u|²</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-emerald-400">MEASURED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
                         <td key={sk} className="py-2 px-3 text-cyan-300 font-bold">{completedFans[sk].metrics.total_pressure_rise_pa.toFixed(2)} Pa</td>
                       ))}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Static Pressure Rise ΔP_static (Pa)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Static Pressure Rise ΔP_static (Pa)</div>
+                        <div className="text-[10px] font-mono text-slate-500">ΔP_s = P_s,out − P_s,in, P_s = (ρ−ρ₀)c_s²</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-emerald-400">MEASURED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
                         <td key={sk} className="py-2 px-3 text-slate-200">{completedFans[sk].metrics.static_pressure_rise_pa.toFixed(2)} Pa</td>
                       ))}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Mean Axial Velocity (m/s)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Mean Axial Velocity (m/s)</div>
+                        <div className="text-[10px] font-mono text-slate-500">ū_ax = (1/N) Σ(−u_z) on downstream plane</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-emerald-400">MEASURED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
                         <td key={sk} className="py-2 px-3 text-slate-200">{completedFans[sk].metrics.mean_axial_velocity_ms.toFixed(3)} m/s</td>
                       ))}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Spatial Velocity Uniformity (0–1)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Spatial Velocity Uniformity (0–1)</div>
+                        <div className="text-[10px] font-mono text-slate-500">UI = 1 − (1/(2N·|ū|)) Σ|u_i − ū|</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-cyan-400">CALCULATED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
                         <td key={sk} className="py-2 px-3 text-slate-200">{completedFans[sk].metrics.velocity_uniformity.toFixed(3)}</td>
                       ))}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Time-Resolved Turbulence Intensity (%)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Time-Resolved Turbulence Intensity (%)</div>
+                        <div className="text-[10px] font-mono text-slate-500">TI = (u′_rms / U_ref) × 100, u′_rms = √(var/3)</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-emerald-400">MEASURED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => {
                         const ti = completedFans[sk].metrics.turbulence_intensity_pct;
@@ -968,28 +986,119 @@ export const AeroLabView: React.FC<AeroLabViewProps> = ({ devices }) => {
                       })}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Mean Wake Vorticity (1/s)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Mean Wake Vorticity (1/s)</div>
+                        <div className="text-[10px] font-mono text-slate-500">|ω| = |∇ × u| = √(ω_x² + ω_y² + ω_z²)</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-cyan-400">CALCULATED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
                         <td key={sk} className="py-2 px-3 text-slate-200">{completedFans[sk].metrics.mean_vorticity_s.toFixed(1)} s⁻¹</td>
                       ))}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-300">Aerodynamic Fluid Power Q·ΔP (W)</td>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Aerodynamic Fluid Power Q·ΔP (W)</div>
+                        <div className="text-[10px] font-mono text-slate-500">P_air = Q_eff (m³/s) × ΔP_total (Pa)</div>
+                      </td>
                       <td className="py-2 px-3 text-[10px] text-cyan-400">CALCULATED</td>
                       {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
                         <td key={sk} className="py-2 px-3 text-emerald-300">{completedFans[sk].metrics.air_power_w.toFixed(4)} W</td>
                       ))}
                     </tr>
                     <tr>
-                      <td className="py-2 px-3 font-sans text-slate-400">Shaft Torque / Power / Efficiency η</td>
-                      <td className="py-2 px-3 text-[10px] text-rose-400">UNAVAILABLE</td>
-                      {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => (
-                        <td key={sk} className="py-2 px-3 text-slate-500 italic">Unavailable</td>
-                      ))}
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Shaft Torque T_z (N·m)</div>
+                        <div className="text-[10px] font-mono text-slate-500">T_z = Σ (r × F_cell)_z on rotor surface</div>
+                      </td>
+                      <td className="py-2 px-3 text-[10px] text-amber-400">SAVED</td>
+                      {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => {
+                        const tz = completedFans[sk].metrics.torque_z_nm;
+                        return (
+                          <td key={sk} className="py-2 px-3 text-slate-200">
+                            {tz !== null && tz !== undefined ? `${tz.toFixed(6)} N·m` : 'Unavailable'}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                    <tr>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Shaft Power |T·ω| (W)</div>
+                        <div className="text-[10px] font-mono text-slate-500">P_shaft = |T_z · ω|, ω = 2π·RPM / 60</div>
+                      </td>
+                      <td className="py-2 px-3 text-[10px] text-cyan-400">CALCULATED</td>
+                      {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => {
+                        const m = completedFans[sk].metrics;
+                        const omega = (2 * Math.PI * (m.rpm_magnitude ?? 0)) / 60;
+                        const pShaft =
+                          m.shaft_power_w && m.shaft_power_w > 0
+                            ? m.shaft_power_w
+                            : m.torque_z_nm !== null && m.torque_z_nm !== undefined
+                              ? Math.abs(m.torque_z_nm * omega)
+                              : null;
+                        return (
+                          <td key={sk} className="py-2 px-3 text-amber-300 font-bold">
+                            {pShaft !== null ? `${pShaft.toFixed(4)} W` : 'Unavailable'}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                    <tr>
+                      <td className="py-2 px-3 font-sans text-slate-300">
+                        <div>Fan Efficiency η (%)</div>
+                        <div className="text-[10px] font-mono text-slate-500">η = (P_air / P_shaft) × 100%</div>
+                      </td>
+                      <td className="py-2 px-3 text-[10px] text-cyan-400">CALCULATED</td>
+                      {(['fan_a', 'fan_b', 'fan_c'] as const).map((sk) => {
+                        const m = completedFans[sk].metrics;
+                        const omega = (2 * Math.PI * (m.rpm_magnitude ?? 0)) / 60;
+                        const pShaft =
+                          m.shaft_power_w && m.shaft_power_w > 0
+                            ? m.shaft_power_w
+                            : m.torque_z_nm !== null && m.torque_z_nm !== undefined
+                              ? Math.abs(m.torque_z_nm * omega)
+                              : null;
+                        const eta =
+                          m.efficiency_pct !== null && m.efficiency_pct !== undefined
+                            ? m.efficiency_pct
+                            : pShaft && pShaft > 0
+                              ? (m.air_power_w / pShaft) * 100
+                              : null;
+                        return (
+                          <td key={sk} className="py-2 px-3 text-emerald-300 font-bold">
+                            {eta !== null ? `${eta.toFixed(2)}%` : 'Unavailable'}
+                          </td>
+                        );
+                      })}
                     </tr>
                   </tbody>
                 </table>
+              </div>
+            </div>
+
+            {/* Inline Formula Verification Strip (No extra tab) */}
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 text-[11px] text-slate-300 space-y-2">
+              <div className="font-bold text-cyan-300 uppercase tracking-wider text-[10px]">
+                Formula Verification Reference (Derived Directly from FluidX3D LBM Fields — Not Hardcoded)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 font-mono text-[10px] text-slate-400">
+                <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-2">
+                  <span className="text-slate-200 font-semibold">Velocity &amp; Tip Speed:</span> u_SI = u_LBM · (Δx/Δt), v_tip = π · D · RPM / 60
+                </div>
+                <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-2">
+                  <span className="text-slate-200 font-semibold">Volumetric Flow:</span> Q = Σ(u_ax · Δx²), CFM = Q × 2118.88
+                </div>
+                <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-2">
+                  <span className="text-slate-200 font-semibold">Pressure Rise:</span> P_s = (ρ − 1)·c_s² (SI), P_t = P_s + ½·ρ_air·|u|²
+                </div>
+                <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-2">
+                  <span className="text-slate-200 font-semibold">Vorticity &amp; Turbulence:</span> |ω| = |∇×u| (central diff), TI = (u′_rms / U_ref) × 100%
+                </div>
+                <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-2">
+                  <span className="text-slate-200 font-semibold">Fluid &amp; Shaft Power:</span> P_air = Q · ΔP_t, ω = 2π·RPM/60, P_shaft = |T_z · ω|
+                </div>
+                <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-2">
+                  <span className="text-slate-200 font-semibold">Torque &amp; Efficiency:</span> T_z = Σ(x·F_y − y·F_x), η = (P_air / P_shaft) × 100%
+                </div>
               </div>
             </div>
 
@@ -997,9 +1106,9 @@ export const AeroLabView: React.FC<AeroLabViewProps> = ({ devices }) => {
             <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-3.5 text-xs text-amber-200/90 flex items-start space-x-2.5">
               <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <span className="font-bold text-amber-300">Unsupported Metric Notice:</span>{' '}
+                <span className="font-bold text-amber-300">Metric Notice:</span>{' '}
                 {completedFans.fan_a?.metrics.efficiency_unavailable_reason ||
-                  'FluidX3D stock update_force_field() omits surface-only moving-wall Ladd momentum-exchange (-6*w_i*(c_i·u_w)); torque, shaft power, and fan efficiency η are explicitly marked UNAVAILABLE and excluded from ranking rather than approximated.'}
+                  'Shaft power |T·ω| and fan efficiency η are calculated from saved torque_z_nm and angular velocity ω. Verify moving-wall torque signs before interpreting absolute efficiency.'}
               </div>
             </div>
           </section>
